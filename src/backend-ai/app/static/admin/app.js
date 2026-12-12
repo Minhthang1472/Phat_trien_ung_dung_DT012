@@ -1,6 +1,6 @@
 "use strict";
 
-const TOKEN_KEY = "lecture-ai-admin-token";
+const TOKEN_KEY = "lecture-ai-admin-session-v2";
 const REFRESH_KEY = "lecture-ai-admin-refresh-seconds";
 const DEFAULT_REFRESH_SECONDS = 15;
 
@@ -91,7 +91,8 @@ function showLogin(message) {
   byId("dashboard-view").hidden = true;
   byId("login-view").hidden = false;
   byId("login-error").textContent = message || "";
-  byId("username-input").focus();
+  const userEl = byId("username-input");
+  if (userEl) userEl.focus();
 }
 
 function showDashboard() {
@@ -417,7 +418,7 @@ function init() {
       passInput.value = "";
       showDashboard();
       startAutoRefresh();
-      loadOverview();
+      await loadOverview();
     } catch (_err) {
       byId("login-error").textContent = "Không kết nối được tới máy chủ quản trị.";
     } finally {

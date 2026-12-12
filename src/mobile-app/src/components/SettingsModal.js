@@ -11,7 +11,7 @@ import {
   Alert,
   Platform,
 } from 'react-native';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as LegacyFileSystem from 'expo-file-system/legacy';
 import { colors, spacing, borderRadius } from '../constants/theme';
 import { apiService } from '../services/api';

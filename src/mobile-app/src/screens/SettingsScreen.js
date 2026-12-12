@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as LegacyFileSystem from 'expo-file-system/legacy';
 import { colors } from '../constants/theme';
 import { apiService } from '../services/api';

@@ -20,7 +20,7 @@ _STATIC_DIR = os.path.join(
 
 
 def _static_file(filename: str, media_type: str) -> FileResponse:
-    return FileResponse(os.path.join(_STATIC_DIR, filename), media_type=media_type)
+    return FileResponse(os.path.join(_STATIC_DIR, filename), media_type=media_type, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/admin", include_in_schema=False)

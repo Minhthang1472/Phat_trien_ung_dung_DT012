@@ -8,7 +8,7 @@ import {
   Share,
   Alert,
 } from 'react-native';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import {
   colors,
@@ -119,7 +119,122 @@ export default function SummaryQuizScreen({ lecture, onShare, quizAnswers = {}, 
       children: branches,
     };
   }, [lecture, sections, keyPoints, formulasAndTerms, summary, quizList]);
-  const exercises = lecture?.exercises || [];
+  // Tự động tổng hợp bài tập tự luyện từ dữ liệu bài giảng nếu AI chưa sinh mảng exercises riêng
+  const exercises = useMemo(() => {
+    const rawEx = lecture?.exercises || lecture?.full_data?.exercises || [];
+    if (Array.isArray(rawEx) && rawEx.length > 0) {
+      return rawEx;
+    }
+
+    const generated = [];
+
+    // 1. Bài tập giải thích thuật ngữ & công thức (tối đa 2 bài)
+    if (Array.isArray(formulasAndTerms) && formulasAndTerms.length > 0) {
+      formulasAndTerms.slice(0, 2).forEach((item) => {
+        if (typeof item === 'string') {
+          const clean = item.trim();
+          if (!clean) return;
+          const colonIdx = clean.indexOf(':');
+          if (colonIdx > 0 && colonIdx < 60) {
+            const term = clean.slice(0, colonIdx).trim();
+            const desc = clean.slice(colonIdx + 1).trim();
+            generated.push({
+              question: `Hãy trình bày ý nghĩa và vai trò của "${term}" được đề cập trong bài giảng.`,
+              hint: `Liên hệ lại phần giải thích về ${term} trong nội dung bài học.`,
+              answer: desc || clean,
+            });
+          } else {
+            generated.push({
+              question: `Hãy giải thích thuật ngữ/công thức sau theo ngữ cảnh bài giảng: "${clean}"`,
+              hint: 'Xem lại phần Thuật ngữ & Công thức ở tab Tóm tắt & Quiz.',
+              answer: clean,
+            });
+          }
+        } else if (item && typeof item === 'object') {
+          const term = String(item.term || item.name || '').trim();
+          const desc = String(item.definition || item.meaning || item.formula || '').trim();
+          if (term || desc) {
+            generated.push({
+              question: `Hãy giải thích khái niệm/công thức "${term || 'trọng tâm'}" trong bài giảng.`,
+              hint: 'Đối chiếu với phần phân tích chuyên môn trong bài học.',
+              answer: desc || term,
+            });
+          }
+        }
+      });
+    }
+
+    // 2. Bài tập tóm tắt theo phần/chương (tối đa 2 bài)
+    if (Array.isArray(sections) && sections.length > 0) {
+      sections.slice(0, 2).forEach((sec, idx) => {
+        const secTitle = String(sec?.title || `Phần ${idx + 1}`).trim();
+        const range = formatSectionRange(sec);
+        const secAns = [
+          sec?.summary ? String(sec.summary).trim() : '',
+          Array.isArray(sec?.key_points) && sec.key_points.length > 0
+            ? sec.key_points.slice(0, 3).map((k) => `• ${k}`).join('\n')
+            : '',
+        ].filter(Boolean).join('\n');
+        if (secAns) {
+          generated.push({
+            question: `Trình bày nội dung chính của mục "${secTitle}".`,
+            hint: range ? `Xem lại đoạn video ở mốc thời gian ${range}.` : 'Tập trung vào các ý cốt lõi của phân đoạn này.',
+            answer: secAns,
+          });
+        }
+      });
+    }
+
+    // 3. Bài tập giải thích luận điểm cốt lõi (tối đa 3 bài)
+    if (Array.isArray(keyPoints) && keyPoints.length > 0) {
+      keyPoints
+        .map((k) => String(k || '').trim())
+        .filter(Boolean)
+        .slice(0, 3)
+        .forEach((kp, idx) => {
+          generated.push({
+            question: `Phân tích và nêu ví dụ minh họa cho luận điểm cốt lõi số ${idx + 1}: "${kp}"`,
+            hint: 'Kết hợp nội dung tóm tắt tổng quan và ví dụ người giảng đưa ra trong video.',
+            answer: kp,
+          });
+        });
+    }
+
+    // 4. Nếu vẫn dưới 3 bài, chuyển đổi tối đa 2 câu trắc nghiệm sang dạng tự luận luyện tập
+    if (generated.length < 3 && Array.isArray(quizList) && quizList.length > 0) {
+      quizList.slice(0, 2).forEach((q) => {
+        const qText = String(q?.question || '').trim();
+        const opts = Array.isArray(q?.options) ? q.options : [];
+        const ansIdx = typeof q?.correct_index === 'number' ? q.correct_index : q?.answer_index;
+        const ansText =
+          (typeof ansIdx === 'number' && opts[ansIdx]) ||
+          q?.correct_answer ||
+          q?.answer ||
+          '';
+        const fullAns = [ansText, q?.explanation].filter(Boolean).join(' — ');
+        if (qText && fullAns) {
+          generated.push({
+            question: qText,
+            hint: typeof q?.timestamp_sec === 'number'
+              ? `Gợi ý: Nội dung xuất hiện quanh mốc ${Math.floor(q.timestamp_sec / 60)}:${String(Math.floor(q.timestamp_sec % 60)).padStart(2, '0')} trong video.`
+              : 'Nhớ lại kiến thức vừa nghe để tự trả lời trước khi mở đáp án.',
+            answer: fullAns,
+          });
+        }
+      });
+    }
+
+    // 5. Fallback cuối nếu chỉ có summary
+    if (generated.length === 0 && summary && summary !== 'Chưa có bản tóm tắt bài giảng.') {
+      generated.push({
+        question: `Hãy tóm tắt lại 3 ý quan trọng nhất bạn rút ra được từ bài giảng "${lecture?.title || 'này'}".`,
+        hint: 'Đối chiếu lại với phần Tóm tắt tổng quan sau khi hoàn thành.',
+        answer: summary,
+      });
+    }
+
+    return generated;
+  }, [lecture, formulasAndTerms, sections, keyPoints, quizList, summary]);
 
   const handleShareDoc = async () => {
     if (onShare) {
