@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as LegacyFileSystem from 'expo-file-system/legacy';
@@ -1027,6 +1027,162 @@ class ApiService {
     }
   }
 
+  _extractFriendlyDirName(uri) {
+    if (!uri) return 'Thư mục đã chọn';
+    try {
+      const decoded = decodeURIComponent(uri);
+      const parts = decoded.split(':');
+      if (parts.length > 1 && parts[parts.length - 1]) {
+        return parts[parts.length - 1];
+      }
+    } catch (_) {}
+    return 'Thư mục đã chọn';
+  }
+
+  async _ensureAppEdtechDir() {
+    const baseDir = FileSystem.documentDirectory || FileSystem.cacheDirectory;
+    if (!baseDir) return '';
+    const edtechDir = `${baseDir}edtechai/`;
+    try {
+      const info = await FileSystem.getInfoAsync(edtechDir);
+      if (!info.exists) {
+        await FileSystem.makeDirectoryAsync(edtechDir, { intermediates: true });
+      }
+      return edtechDir;
+    } catch (e) {
+      console.warn('Không thể tạo thư mục edtechai cục bộ:', e);
+      return baseDir;
+    }
+  }
+
+  async _resolveOrCreateEdtechSubdir(parentUri) {
+    const parentName = this._extractFriendlyDirName(parentUri);
+    const normalized = parentName.replace(/\/+$/, '').toLowerCase();
+    if (normalized === 'edtechai' || normalized.endsWith('/edtechai')) {
+      return { uri: parentUri, name: parentName };
+    }
+
+    const expectedName = `${parentName.replace(/\/+$/, '')}/edtechai`;
+    try {
+      if (typeof SAF?.readDirectoryAsync === 'function') {
+        const entries = await SAF.readDirectoryAsync(parentUri);
+        const existing = (entries || []).find((entryUri) => {
+          try {
+            const decoded = decodeURIComponent(entryUri).replace(/\/+$/, '').toLowerCase();
+            return decoded.endsWith('/edtechai') || decoded.endsWith(':edtechai');
+          } catch (_) {
+            return false;
+          }
+        });
+        if (existing) {
+          return { uri: existing, name: expectedName };
+        }
+      }
+
+      if (typeof SAF?.makeDirectoryAsync === 'function') {
+        const createdUri = await SAF.makeDirectoryAsync(parentUri, 'edtechai');
+        if (createdUri) {
+          return { uri: createdUri, name: expectedName };
+        }
+      }
+    } catch (e) {
+      console.warn('Không thể tự tạo thư mục con edtechai qua SAF, lưu trực tiếp vào thư mục đã chọn:', e);
+    }
+
+    return { uri: parentUri, name: parentName };
+  }
+
+  _promptMissingDefaultExportDir() {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (choice) => {
+        if (!settled) {
+          settled = true;
+          resolve(choice);
+        }
+      };
+
+      Alert.alert(
+        'Chưa thiết lập thư mục tải về',
+        'Bạn chưa cấu hình đường dẫn lưu mặc định.\n\nChọn "Tạo thư mục edtechai" (khuyên chọn thư mục Download) để ứng dụng tự tạo thư mục con "edtechai" và lưu tự động cho các lần sau.',
+        [
+          { text: 'Hủy', style: 'cancel', onPress: () => done('cancel') },
+          { text: 'Lưu tạm / Chia sẻ', onPress: () => done('share') },
+          { text: 'Tạo thư mục edtechai', onPress: () => done('pick') },
+        ],
+        {
+          cancelable: true,
+          onDismiss: () => done('cancel'),
+        }
+      );
+    });
+  }
+
+  async _ensureAndroidExportDirectory() {
+    const { uri: defaultDirUri, name: defaultDirName } = await this.getDefaultExportDir();
+    if (defaultDirUri && SAF?.createFileAsync) {
+      return { action: 'saf', uri: defaultDirUri, name: defaultDirName, isExistingDefault: true };
+    }
+
+    if (!SAF?.requestDirectoryPermissionsAsync) {
+      return { action: 'share' };
+    }
+
+    const choice = await this._promptMissingDefaultExportDir();
+    if (choice !== 'pick') {
+      return { action: choice };
+    }
+
+    let initialUrl;
+    try {
+      if (typeof SAF.getUriForDirectoryInRoot === 'function') {
+        initialUrl = SAF.getUriForDirectoryInRoot('Download');
+      }
+    } catch (_) {}
+
+    const permissions = initialUrl
+      ? await SAF.requestDirectoryPermissionsAsync(initialUrl)
+      : await SAF.requestDirectoryPermissionsAsync();
+
+    if (!permissions?.granted || !permissions?.directoryUri) {
+      return { action: 'cancel' };
+    }
+
+    const resolved = await this._resolveOrCreateEdtechSubdir(permissions.directoryUri);
+    await this.setDefaultExportDir(resolved.uri, resolved.name);
+    return { action: 'saf', uri: resolved.uri, name: resolved.name, isExistingDefault: false };
+  }
+
+  // Thực thi ghi file qua SAF trên Android; tự clear và hỏi lại một lần nếu thư mục mặc định cũ mất quyền.
+  async _tryExportAndroidSaf(filename, mimeType, writeSafFn) {
+    let target = await this._ensureAndroidExportDirectory();
+    if (target.action === 'cancel') {
+      return { status: 'cancelled' };
+    }
+
+    for (let attempt = 0; attempt < 2 && target.action === 'saf'; attempt++) {
+      try {
+        const fileUri = await SAF.createFileAsync(target.uri, filename, mimeType);
+        await writeSafFn(fileUri);
+        return { status: 'saved', dirName: target.name, path: fileUri };
+      } catch (err) {
+        if (attempt === 0 && target.isExistingDefault) {
+          console.warn('Không thể ghi vào thư mục mặc định (có thể quyền bị thu hồi), hỏi chọn lại:', err);
+          await this.clearDefaultExportDir();
+          target = await this._ensureAndroidExportDirectory();
+          if (target.action === 'cancel') {
+            return { status: 'cancelled' };
+          }
+          continue;
+        }
+        console.warn('Lỗi ghi file qua SAF, chuyển sang Share Sheet:', err);
+        break;
+      }
+    }
+
+    return { status: 'fallback' };
+  }
+
   // --- Xuất file Phụ đề & Tóm tắt với Native File Picker hoặc Thư mục Mặc định ---
   async exportFile(filename, content, mimeType = 'text/plain') {
     try {
@@ -1070,45 +1226,21 @@ class ApiService {
 
       // Trên Mobile Android
       if (Platform.OS === 'android') {
-        // 1. Kiểm tra xem người dùng đã cài đặt sẵn Thư mục lưu mặc định chưa
-        const { uri: defaultDirUri, name: defaultDirName } = await this.getDefaultExportDir();
-        if (defaultDirUri && SAF?.createFileAsync) {
-          try {
-            const fileUri = await SAF.createFileAsync(
-              defaultDirUri,
-              filename,
-              mimeType
-            );
-            await FileSystem.writeAsStringAsync(fileUri, content, { encoding: FileSystem.EncodingType.UTF8 });
-            return { success: true, isDefault: true, dirName: defaultDirName, path: fileUri };
-          } catch (defaultDirErr) {
-            console.warn('Không thể ghi vào thư mục mặc định (có thể quyền bị thu hồi), chuyển sang chọn thủ công:', defaultDirErr);
-          }
+        const safResult = await this._tryExportAndroidSaf(filename, mimeType, async (fileUri) => {
+          await FileSystem.writeAsStringAsync(fileUri, content, { encoding: FileSystem.EncodingType.UTF8 });
+        });
+        if (safResult.status === 'cancelled') {
+          return { success: false, cancelled: true };
         }
-
-        // 2. Nếu chưa có thư mục mặc định hoặc bị lỗi quyền: Bật hộp thoại chọn thư mục lưu (Native Directory Picker)
-        if (SAF?.requestDirectoryPermissionsAsync) {
-          try {
-            const permissions = await SAF.requestDirectoryPermissionsAsync();
-            if (permissions.granted) {
-              const fileUri = await SAF.createFileAsync(
-                permissions.directoryUri,
-                filename,
-                mimeType
-              );
-              await FileSystem.writeAsStringAsync(fileUri, content, { encoding: FileSystem.EncodingType.UTF8 });
-              return { success: true, isDefault: false, path: fileUri };
-            } else {
-              return { success: false, cancelled: true };
-            }
-          } catch (androidErr) {
-            console.warn('Người dùng hủy chọn thư mục hoặc lỗi Storage Access:', androidErr);
-          }
+        if (safResult.status === 'saved') {
+          return { success: true, isDefault: true, dirName: safResult.dirName, path: safResult.path };
         }
       }
 
-      // Fallback cho iOS hoặc khi Android từ chối chọn thư mục: Mở bảng Share Sheet
-      const filePath = `${FileSystem.cacheDirectory}${filename}`;
+      // Fallback cho iOS hoặc chế độ Lưu tạm / Chia sẻ: lưu vào thư mục edtechai trong bộ nhớ ứng dụng rồi mở Share Sheet
+      const edtechDir = await this._ensureAppEdtechDir();
+      const baseDir = edtechDir || FileSystem.cacheDirectory;
+      const filePath = `${baseDir}${filename}`;
       await FileSystem.writeAsStringAsync(filePath, content, { encoding: FileSystem.EncodingType.UTF8 });
       const canShare = await Sharing.isAvailableAsync();
       if (canShare) {
@@ -1117,48 +1249,55 @@ class ApiService {
           dialogTitle: `Lưu ${filename}`,
         });
       }
-      return { success: true, isDefault: false, path: filePath };
+      return { success: true, isDefault: false, dirName: 'edtechai', path: filePath };
     } catch (err) {
       console.warn('Lỗi xuất file:', err);
       throw err;
     }
   }
 
-  // --- Xuất file nhị phân (Video MP4 / Audio) vào Thư mục Mặc định hoặc Khay Share ---
+  // --- Xuất file nhị phân (Video MP4 / PDF / DOCX) vào Thư mục Mặc định hoặc Khay Share ---
   async exportBinaryFile(filename, sourceFileUri, mimeType = 'video/mp4') {
     try {
       if (Platform.OS === 'android') {
-        const { uri: defaultDirUri, name: defaultDirName } = await this.getDefaultExportDir();
-        if (defaultDirUri && SAF?.createFileAsync) {
-          try {
-            const fileUri = await SAF.createFileAsync(
-              defaultDirUri,
-              filename,
-              mimeType
-            );
-            const base64Data = await FileSystem.readAsStringAsync(sourceFileUri, {
-              encoding: FileSystem.EncodingType.Base64,
-            });
-            await FileSystem.writeAsStringAsync(fileUri, base64Data, {
-              encoding: FileSystem.EncodingType.Base64,
-            });
-            return { success: true, isDefault: true, dirName: defaultDirName, path: fileUri };
-          } catch (err) {
-            console.warn('Lỗi ghi video vào thư mục mặc định, chuyển sang Share Sheet:', err);
-          }
+        const safResult = await this._tryExportAndroidSaf(filename, mimeType, async (fileUri) => {
+          const base64Data = await FileSystem.readAsStringAsync(sourceFileUri, {
+            encoding: FileSystem.EncodingType.Base64,
+          });
+          await FileSystem.writeAsStringAsync(fileUri, base64Data, {
+            encoding: FileSystem.EncodingType.Base64,
+          });
+        });
+        if (safResult.status === 'cancelled') {
+          return { success: false, cancelled: true };
+        }
+        if (safResult.status === 'saved') {
+          return { success: true, isDefault: true, dirName: safResult.dirName, path: safResult.path };
         }
       }
 
-      // Fallback sang Share Sheet hệ thống
+      // Fallback sang thư mục edtechai trong bộ nhớ ứng dụng + Share Sheet hệ thống
+      let targetPath = sourceFileUri;
+      try {
+        const edtechDir = await this._ensureAppEdtechDir();
+        if (edtechDir) {
+          const destPath = `${edtechDir}${filename}`;
+          await FileSystem.copyAsync({ from: sourceFileUri, to: destPath });
+          targetPath = destPath;
+        }
+      } catch (copyErr) {
+        console.warn('Không thể sao chép vào thư mục edtechai cục bộ, chia sẻ file gốc:', copyErr);
+      }
+
       const canShare = await Sharing.isAvailableAsync();
       if (canShare) {
-        await Sharing.shareAsync(sourceFileUri, {
+        await Sharing.shareAsync(targetPath, {
           mimeType,
           dialogTitle: `Lưu ${filename}`,
         });
-        return { success: true, isDefault: false };
+        return { success: true, isDefault: false, dirName: 'edtechai', path: targetPath };
       }
-      return { success: true, isDefault: false, path: sourceFileUri };
+      return { success: true, isDefault: false, dirName: 'edtechai', path: targetPath };
     } catch (err) {
       console.warn('Lỗi xuất file nhị phân:', err);
       throw err;

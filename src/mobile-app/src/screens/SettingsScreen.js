@@ -152,7 +152,15 @@ export default function SettingsScreen({ onNavigate, onLogout, currentUser }) {
     if (Platform.OS === 'android') {
       try {
         if (SAF && typeof SAF.requestDirectoryPermissionsAsync === 'function') {
-          const permissions = await SAF.requestDirectoryPermissionsAsync();
+          let initialUrl;
+          try {
+            if (typeof SAF.getUriForDirectoryInRoot === 'function') {
+              initialUrl = SAF.getUriForDirectoryInRoot('Download');
+            }
+          } catch (_) {}
+          const permissions = initialUrl
+            ? await SAF.requestDirectoryPermissionsAsync(initialUrl)
+            : await SAF.requestDirectoryPermissionsAsync();
           if (permissions.granted) {
             const uri = permissions.directoryUri;
             let friendlyName = 'Thư mục đã chọn';
