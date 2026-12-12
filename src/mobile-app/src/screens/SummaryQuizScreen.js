@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -37,7 +37,88 @@ export default function SummaryQuizScreen({ lecture, onShare, quizAnswers = {}, 
   const quizList = lecture?.quiz || [];
   const sections = lecture?.sections || lecture?.full_data?.sections || [];
   const quizGroups = buildQuizGroups(quizList, sections);
-  const mindmap = lecture?.mindmap || null;
+  // Tự động dựng Sơ đồ tư duy đa nhánh từ dữ liệu bài giảng nếu AI chưa trả về mindmap.children
+  const mindmap = useMemo(() => {
+    const rawMm = lecture?.mindmap || lecture?.full_data?.mindmap || null;
+    if (rawMm && Array.isArray(rawMm.children) && rawMm.children.length > 0) {
+      return rawMm;
+    }
+
+    const branches = [];
+
+    // 1. Nhánh từ các phần/chương (sections)
+    if (Array.isArray(sections) && sections.length > 0) {
+      sections.slice(0, 6).forEach((sec, idx) => {
+        const subItems = [];
+        const range = formatSectionRange(sec);
+        if (range) subItems.push(`Mốc thời gian: ${range}`);
+        if (sec.summary && String(sec.summary).trim()) {
+          subItems.push(String(sec.summary).trim());
+        }
+        if (Array.isArray(sec.key_points)) {
+          sec.key_points.slice(0, 3).forEach((kp) => {
+            if (kp && String(kp).trim()) subItems.push(String(kp).trim());
+          });
+        }
+        branches.push({
+          title: sec.title || `Phần ${idx + 1}`,
+          children: subItems.length > 0 ? subItems : ['Nội dung trọng tâm của phân đoạn này'],
+        });
+      });
+    }
+
+    // 2. Nhánh Điểm kiến thức cốt lõi (key_points)
+    if (Array.isArray(keyPoints) && keyPoints.length > 0) {
+      const cleanPoints = keyPoints.map((k) => String(k || '').trim()).filter(Boolean);
+      if (cleanPoints.length > 0) {
+        if (branches.length === 0 && cleanPoints.length >= 4) {
+          const mid = Math.ceil(cleanPoints.length / 2);
+          branches.push({ title: 'Kiến thức trọng tâm (Phần 1)', children: cleanPoints.slice(0, mid) });
+          branches.push({ title: 'Kiến thức trọng tâm (Phần 2)', children: cleanPoints.slice(mid) });
+        } else {
+          branches.push({ title: 'Điểm kiến thức cốt lõi', children: cleanPoints.slice(0, 6) });
+        }
+      }
+    }
+
+    // 3. Nhánh Thuật ngữ & Công thức
+    if (Array.isArray(formulasAndTerms) && formulasAndTerms.length > 0) {
+      const termItems = formulasAndTerms
+        .map((t) => (typeof t === 'string' ? t : [t?.term || t?.name, t?.definition || t?.meaning || t?.formula].filter(Boolean).join(': ')))
+        .map((s) => String(s || '').trim())
+        .filter(Boolean);
+      if (termItems.length > 0) {
+        branches.push({ title: 'Thuật ngữ & Công thức quan trọng', children: termItems.slice(0, 6) });
+      }
+    }
+
+    // 4. Nhánh Tóm tắt tổng quan (tách theo câu nếu vẫn ít nhánh)
+    if (branches.length < 2 && summary && summary !== 'Chưa có bản tóm tắt bài giảng.') {
+      const sentences = String(summary)
+        .split(/(?<=[.!?])\s+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 8);
+      if (sentences.length > 0) {
+        branches.unshift({ title: 'Tổng quan nội dung chính', children: sentences.slice(0, 4) });
+      }
+    }
+
+    // 5. Nhánh Trọng tâm ôn tập từ Quiz
+    if (Array.isArray(quizList) && quizList.length > 0) {
+      const qTopics = quizList
+        .slice(0, 4)
+        .map((q) => String(q?.question || '').trim())
+        .filter(Boolean);
+      if (qTopics.length > 0) {
+        branches.push({ title: 'Câu hỏi trọng tâm cần nắm', children: qTopics });
+      }
+    }
+
+    return {
+      title: lecture?.title || 'Sơ đồ tư duy bài giảng',
+      children: branches,
+    };
+  }, [lecture, sections, keyPoints, formulasAndTerms, summary, quizList]);
   const exercises = lecture?.exercises || [];
 
   const handleShareDoc = async () => {

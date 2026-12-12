@@ -134,3 +134,22 @@ def test_admin_endpoints_still_hidden_without_configured_token(admin_env, monkey
 
     assert client.get("/api/admin/overview", headers=HEADERS).status_code == 404
     assert client.get("/api/admin/queue", headers=HEADERS).status_code == 404
+
+
+def test_admin_login_username_password_and_bearer_access(admin_env, monkeypatch):
+    monkeypatch.setattr(settings, "ADMIN_USERNAME", "admin")
+    monkeypatch.setattr(settings, "ADMIN_PASSWORD", "secret123")
+    monkeypatch.setattr(settings, "ADMIN_TOKEN", "")
+    client = TestClient(app)
+
+    bad = client.post("/api/admin/login", json={"username": "admin", "password": "wrong"})
+    assert bad.status_code == 401
+
+    ok = client.post("/api/admin/login", json={"username": "admin", "password": "secret123"})
+    assert ok.status_code == 200
+    token = ok.json()["access_token"]
+    assert token
+
+    overview = client.get("/api/admin/overview", headers={"Authorization": f"Bearer {token}"})
+    assert overview.status_code == 200
+    assert overview.json()["users"] == {"total": 5, "deleted": 1}

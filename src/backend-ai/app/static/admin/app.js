@@ -91,7 +91,7 @@ function showLogin(message) {
   byId("dashboard-view").hidden = true;
   byId("login-view").hidden = false;
   byId("login-error").textContent = message || "";
-  byId("token-input").focus();
+  byId("username-input").focus();
 }
 
 function showDashboard() {
@@ -102,7 +102,7 @@ function showDashboard() {
 async function apiRequest(path, options) {
   const config = Object.assign({ method: "GET" }, options || {});
   config.headers = Object.assign(
-    { "X-Admin-Token": state.token },
+    { "Authorization": `Bearer ${state.token}` },
     config.headers || {},
   );
   const response = await fetch(path, config);
@@ -387,21 +387,43 @@ function init() {
     showLogin("Đã đăng xuất khỏi phiên quản trị.");
   });
 
-  byId("login-form").addEventListener("submit", (event) => {
+  byId("login-form").addEventListener("submit", async (event) => {
     event.preventDefault();
-    const input = byId("token-input");
-    const token = input.value.trim();
-    if (!token) {
-      byId("login-error").textContent = "Vui lòng nhập admin token.";
+    const userInput = byId("username-input");
+    const passInput = byId("password-input");
+    const submitBtn = byId("login-submit");
+    const username = userInput.value.trim();
+    const password = passInput.value;
+    if (!username || !password) {
+      byId("login-error").textContent = "Vui lòng nhập đầy đủ tài khoản và mật khẩu.";
       return;
     }
-    state.token = token;
-    sessionStorage.setItem(TOKEN_KEY, token);
-    input.value = "";
     byId("login-error").textContent = "";
-    showDashboard();
-    startAutoRefresh();
-    loadOverview();
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Đang đăng nhập...";
+    try {
+      const resp = await fetch("/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.access_token) {
+        byId("login-error").textContent = data.detail || "Tài khoản hoặc mật khẩu không đúng.";
+        return;
+      }
+      state.token = data.access_token;
+      sessionStorage.setItem(TOKEN_KEY, data.access_token);
+      passInput.value = "";
+      showDashboard();
+      startAutoRefresh();
+      loadOverview();
+    } catch (_err) {
+      byId("login-error").textContent = "Không kết nối được tới máy chủ quản trị.";
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Đăng nhập";
+    }
   });
 
   if (state.token) {

@@ -1,15 +1,18 @@
 """API quản trị và dữ liệu cho dashboard ``/admin``.
 
-Hỗ trợ thống kê hệ thống, trạng thái hàng đợi, job gần đây, liệt kê và khôi
-phục tài khoản xoá mềm. Toàn bộ endpoint yêu cầu header ``X-Admin-Token`` khớp
-với biến môi trường ``ADMIN_TOKEN``. Nếu chưa cấu hình token, endpoint trả 404
-để không lộ sự tồn tại của API.
+Hỗ trợ đăng nhập bằng tài khoản/mật khẩu (``POST /api/admin/login`` -> Bearer JWT)
+và giữ tương thích ngược với header ``X-Admin-Token`` cho tự động hoá & kiểm thử.
 """
 
+import base64
+import hashlib
 import hmac
+import json
 import logging
+import time
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query
+from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.core.dependencies import heavy_rate_limit
@@ -24,17 +27,94 @@ from app.services.admin_service import (
 logger = logging.getLogger("uvicorn")
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
+_ADMIN_SESSION_TTL_SECONDS = 8 * 3600
 
-def require_admin_token(x_admin_token: str = Header(default="")) -> None:
-    """Xác thực token quản trị bằng so sánh hằng thời gian."""
+
+class AdminLoginRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=128)
+    password: str = Field(..., min_length=1, max_length=256)
+
+
+def _admin_signing_key() -> bytes:
+    secret = (settings.JWT_SECRET or settings.ADMIN_TOKEN or settings.ADMIN_PASSWORD or "lecture-ai-admin-secret").strip()
+    return hashlib.sha256(f"admin-session:{secret}".encode("utf-8")).digest()
+
+
+def _create_admin_session_token(username: str) -> str:
+    payload = {
+        "sub": username,
+        "role": "admin",
+        "exp": int(time.time()) + _ADMIN_SESSION_TTL_SECONDS,
+    }
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    body = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    sig = hmac.new(_admin_signing_key(), body.encode("ascii"), hashlib.sha256).digest()
+    sig_b64 = base64.urlsafe_b64encode(sig).decode("ascii").rstrip("=")
+    return f"{body}.{sig_b64}"
+
+
+def _verify_admin_session_token(token: str) -> bool:
+    try:
+        parts = token.split(".")
+        if len(parts) != 2:
+            return False
+        body, sig_b64 = parts
+        expected = hmac.new(_admin_signing_key(), body.encode("ascii"), hashlib.sha256).digest()
+        expected_b64 = base64.urlsafe_b64encode(expected).decode("ascii").rstrip("=")
+        if not hmac.compare_digest(sig_b64.encode("ascii"), expected_b64.encode("ascii")):
+            return False
+        pad = "=" * (-len(body) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(body + pad).decode("utf-8"))
+        if payload.get("role") != "admin":
+            return False
+        if int(payload.get("exp", 0)) < int(time.time()):
+            return False
+        return True
+    except Exception:
+        return False
+
+
+def require_admin_token(
+    x_admin_token: str = Header(default=""),
+    authorization: str = Header(default=""),
+) -> None:
+    """Xác thực quản trị viên qua Bearer JWT (đăng nhập user/pass) hoặc X-Admin-Token."""
+    auth = authorization.strip() if isinstance(authorization, str) else ""
+    if auth.lower().startswith("bearer "):
+        bearer_token = auth[7:].strip()
+        if bearer_token and _verify_admin_session_token(bearer_token):
+            return
+        raise HTTPException(status_code=401, detail="Phiên đăng nhập quản trị không hợp lệ hoặc đã hết hạn.")
+
     configured = (settings.ADMIN_TOKEN or "").strip()
     if not configured:
-        # Ẩn endpoint khi chưa cấu hình, tránh dò tìm.
+        # Ẩn endpoint khi chưa cấu hình ADMIN_TOKEN và không dùng Bearer session.
         raise HTTPException(status_code=404, detail="Not Found")
-    provided = (x_admin_token or "").strip()
-    # So sánh dạng bytes để header chứa ký tự non-ASCII trả 401 thay vì 500.
+    provided = x_admin_token.strip() if isinstance(x_admin_token, str) else ""
     if not hmac.compare_digest(provided.encode("utf-8"), configured.encode("utf-8")):
         raise HTTPException(status_code=401, detail="Admin token không hợp lệ.")
+
+
+@router.post("/login")
+def admin_login(
+    body: AdminLoginRequest,
+    _limit=Depends(heavy_rate_limit),
+):
+    """Đăng nhập trang quản trị bằng tài khoản & mật khẩu."""
+    expected_user = (settings.ADMIN_USERNAME or "admin").strip()
+    expected_pass = (settings.ADMIN_PASSWORD or "admin123").strip()
+    u_ok = hmac.compare_digest(body.username.strip().encode("utf-8"), expected_user.encode("utf-8"))
+    p_ok = hmac.compare_digest(body.password.strip().encode("utf-8"), expected_pass.encode("utf-8"))
+    if not (u_ok and p_ok):
+        raise HTTPException(status_code=401, detail="Tài khoản hoặc mật khẩu quản trị không chính xác.")
+
+    token = _create_admin_session_token(expected_user)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "username": expected_user,
+        "expires_in": _ADMIN_SESSION_TTL_SECONDS,
+    }
 
 
 @router.get("/users")

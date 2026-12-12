@@ -68,6 +68,9 @@ class Settings:
     METRICS_TOKEN: str = os.getenv("METRICS_TOKEN", "")
     # Token cho API quản trị (/api/admin). Để trống: API quản trị trả 404.
     ADMIN_TOKEN: str = os.getenv("ADMIN_TOKEN", "")
+    # Tài khoản & mật khẩu đăng nhập trực tiếp giao diện /admin
+    ADMIN_USERNAME: str = os.getenv("ADMIN_USERNAME", "admin")
+    ADMIN_PASSWORD: str = os.getenv("ADMIN_PASSWORD", "admin123")
     # Cho phép mở /docs ở production khi thật sự cần (mặc định tắt).
     ENABLE_DOCS: bool = os.getenv("ENABLE_DOCS", "").strip().lower() in {"1", "true", "yes", "on"}
     # Giới hạn tài nguyên cho kênh Live-Caption WebSocket.

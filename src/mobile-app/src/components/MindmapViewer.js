@@ -39,8 +39,40 @@ export default function MindmapViewer({ mindmap, defaultTitle = 'Sơ đồ tư d
         </View>
         <Text style={styles.rootTitle}>{rootTitle}</Text>
         <Text style={styles.rootSubtitle}>
-          {branches.length} nhánh kiến thức chính • Chạm vào nhánh để thu gọn
+          {branches.length} nhánh kiến thức chính • Chạm vào nhánh để đóng/mở
         </Text>
+        {branches.length > 1 && (
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+            <TouchableOpacity
+              onPress={() => setCollapsedBranches(new Set())}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: 999,
+                backgroundColor: 'rgba(123, 44, 191, 0.12)',
+              }}
+              activeOpacity={0.75}
+            >
+              <Text style={{ fontSize: 11, fontFamily: fonts.bold, color: colors.violet }}>
+                Mở rộng tất cả
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setCollapsedBranches(new Set(branches.map((_, i) => i)))}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 5,
+                borderRadius: 999,
+                backgroundColor: 'rgba(100, 116, 139, 0.12)',
+              }}
+              activeOpacity={0.75}
+            >
+              <Text style={{ fontSize: 11, fontFamily: fonts.bold, color: colors.slate }}>
+                Thu gọn tất cả
+              </Text>
+            </TouchableOpacity>
+          </View>
+        )}
       </View>
 
       {/* Đường nối trục chính */}
