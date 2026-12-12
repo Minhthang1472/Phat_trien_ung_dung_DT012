@@ -166,11 +166,6 @@ class AudioService:
             'socket_timeout': 20,
             'retries': 2,
             'fragment_retries': 2,
-            'extractor_args': {
-                'youtube': {
-                    'player_client': ['android', 'web', 'mweb'],
-                }
-            },
             'http_headers': {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36'
             }
@@ -210,7 +205,7 @@ class AudioService:
             import requests
             from app.services.subtitle_parser import parse_subtitle
 
-            ydl_opts = AudioService._build_ydl_options({'skip_download': True, 'quiet': True})
+            ydl_opts = AudioService._build_ydl_options({'skip_download': True, 'quiet': True, 'ignore_no_formats_error': True})
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(video_url, download=False)
                 subtitles = info.get('subtitles') or {}
@@ -304,7 +299,7 @@ class AudioService:
         out_template = os.path.join(temp_dir, "%(id)s.%(ext)s")
 
         # 1. Trích xuất metadata nhanh để kiểm tra bản quyền & DRM
-        check_opts = AudioService._build_ydl_options({'skip_download': True})
+        check_opts = AudioService._build_ydl_options({'skip_download': True, 'ignore_no_formats_error': True})
         try:
             with yt_dlp.YoutubeDL(check_opts) as ydl_check:
                 logger.info(f"Đang xác minh bản quyền & DRM URL: {video_url}")
@@ -353,23 +348,28 @@ class AudioService:
                 info = ydl.extract_info(video_url, download=True)
         except Exception as e:
             err_msg = str(e)
-            if "confirm you're not a bot" in err_msg or "Sign in to confirm" in err_msg:
-                logger.warning("YouTube yêu cầu xác thực bot, đang thử lại với chế độ mweb...")
+            is_bot_check = "confirm you're not a bot" in err_msg or "Sign in to confirm" in err_msg
+            is_fmt_err = "Requested format is not available" in err_msg or "No video formats found" in err_msg
+            if is_bot_check or is_fmt_err:
+                logger.warning("yt-dlp gặp lỗi YouTube (%s), đang thử lại với client android_vr...", err_msg[:120])
                 retry_opts = dict(ydl_opts)
-                retry_opts['extractor_args'] = {'youtube': {'player_client': ['mweb', 'android']}}
+                retry_opts['format'] = 'bestaudio/best/worst'
+                retry_opts['extractor_args'] = {'youtube': {'player_client': ['android_vr', 'tv']}}
                 try:
                     with yt_dlp.YoutubeDL(retry_opts) as ydl_retry:
                         info = ydl_retry.extract_info(video_url, download=True)
                 except Exception as e2:
-                    logger.error(f"Lỗi YouTube Bot Check: {e2}")
-                    raise HTTPException(
-                        status_code=400,
-                        detail=(
-                            "YouTube từ chối kết nối từ Google Colab (yêu cầu xác thực bot). "
-                            "Gợi ý: Bạn có thể kéo file cookies.txt vào Colab để mở khóa vĩnh viễn, "
-                            "hoặc dùng nút 'Tải file MP4/MP3' trên app để xử lý trực tiếp không cần qua YouTube!"
-                        )
-                    ) from e2
+                    logger.error(f"Lỗi YouTube khi thử lại: {e2}")
+                    if is_bot_check or "confirm you're not a bot" in str(e2):
+                        raise HTTPException(
+                            status_code=400,
+                            detail=(
+                                "YouTube từ chối kết nối từ Google Colab (yêu cầu xác thực bot). "
+                                "Gợi ý: Bạn có thể kéo file cookies.txt vào Colab để mở khóa vĩnh viễn, "
+                                "hoặc dùng nút 'Tải file MP4/MP3' trên app để xử lý trực tiếp không cần qua YouTube!"
+                            )
+                        ) from e2
+                    raise HTTPException(status_code=500, detail=f"Lỗi khi tải/bóc tách video: {e2}") from e2
             else:
                 raise HTTPException(status_code=500, detail=f"Lỗi khi tải/bóc tách video: {err_msg}") from e
 
@@ -404,7 +404,7 @@ class AudioService:
         Tích hợp kiểm tra bản quyền DRM nhanh (Yêu cầu 6).
         """
         video_url = AudioService.validate_source_url(video_url)
-        ydl_opts = AudioService._build_ydl_options({'skip_download': True})
+        ydl_opts = AudioService._build_ydl_options({'skip_download': True, 'ignore_no_formats_error': True})
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 logger.info(f"Đang đọc thông tin metadata nhanh từ URL: {video_url}")
