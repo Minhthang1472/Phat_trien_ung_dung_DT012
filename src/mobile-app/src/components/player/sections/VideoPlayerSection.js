@@ -345,6 +345,9 @@ export default function VideoPlayerSection({
               androidLayerType: 'hardware',
               androidHardwareAccelerationDisabled: false,
               setSupportMultipleWindows: false,
+              injectedJavaScript: isYouTubeShort
+                ? "(function(){if(!document.getElementById('edtech-shorts-fix')){var s=document.createElement('style');s.id='edtech-shorts-fix';s.textContent='html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;}.container{height:100vh !important;padding-bottom:0 !important;}';(document.head||document.documentElement).appendChild(s);}})();true;"
+                : undefined,
             }}
           />
         ) : mediaSrc && !fallbackToIframe ? (
