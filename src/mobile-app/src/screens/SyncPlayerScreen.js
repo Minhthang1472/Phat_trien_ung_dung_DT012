@@ -75,14 +75,21 @@ export default function SyncPlayerScreen({ lecture, onBack, initialSeekTime, end
   const [quizAnswers, setQuizAnswers] = useState({});
   const [isFullscreen, setIsFullscreen] = useState(false);
   const triggeredCheckpointIdsRef = useRef(new Set());
+  const isYouTubeShort = Boolean(
+    lecture?.video_url && /youtube\.com\/shorts\//i.test(lecture.video_url)
+  );
 
-  // Tự động xoay ngang màn hình khi bật toàn màn hình (Landscape Cinema Mode)
+  // Tự động xoay ngang màn hình khi bật toàn màn hình (giữ dọc 9:16 nếu là YouTube Shorts)
   useEffect(() => {
     const syncOrientation = async () => {
       try {
         if (Platform.OS !== 'web' && ScreenOrientation && ScreenOrientation.lockAsync) {
           if (isFullscreen) {
-            await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE);
+            await ScreenOrientation.lockAsync(
+              isYouTubeShort
+                ? ScreenOrientation.OrientationLock.PORTRAIT_UP
+                : ScreenOrientation.OrientationLock.LANDSCAPE
+            );
           } else {
             await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP);
           }
@@ -90,7 +97,7 @@ export default function SyncPlayerScreen({ lecture, onBack, initialSeekTime, end
       } catch (_) {}
     };
     syncOrientation();
-  }, [isFullscreen]);
+  }, [isFullscreen, isYouTubeShort]);
 
   // Luôn khôi phục chiều dọc khi thoát khỏi màn hình xem bài giảng
   useEffect(() => {
@@ -916,6 +923,7 @@ export default function SyncPlayerScreen({ lecture, onBack, initialSeekTime, end
             <VideoPlayerSection
               isYouTube={isYouTube}
               youtubeId={youtubeId}
+              isYouTubeShort={isYouTubeShort}
               isDrive={isDrive}
               drivePreviewUrl={drivePreviewUrl}
               mediaSrc={mediaSrc}

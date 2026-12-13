@@ -8,6 +8,7 @@ import Icon from '../../ui/Icon';
 export default function VideoPlayerSection({
   isYouTube,
   youtubeId,
+  isYouTubeShort = false,
   isDrive,
   drivePreviewUrl,
   mediaSrc,
@@ -49,7 +50,31 @@ export default function VideoPlayerSection({
   let playerWidth = '100%';
 
   if (isFullscreen) {
-    if (isPhysicallyLandscape) {
+    if (isYouTubeShort) {
+      // YouTube Shorts: giữ nguyên hướng dọc và căn khung 9:16 vừa vặn trong SafeArea
+      const availW = boxSize.width > 0 ? boxSize.width : winWidth;
+      const availH = boxSize.height > 0 ? boxSize.height : Math.round(winHeight * 0.9);
+      let fitH = availH;
+      let fitW = Math.round(availH * (9 / 16));
+      if (fitW > availW) {
+        fitW = availW;
+        fitH = Math.round(availW * (16 / 9));
+      }
+      containerDynamicStyle = [
+        styles.videoContainer,
+        {
+          flex: 1,
+          width: '100%',
+          height: '100%',
+          borderRadius: 0,
+          backgroundColor: '#000000',
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+      ];
+      playerWidth = fitW;
+      playerHeight = fitH;
+    } else if (isPhysicallyLandscape) {
       // Nằm gọn trong SafeArea (không tràn ra sau thanh điều hướng Android), căn giữa đều tỉ lệ 16:9
       const availW = boxSize.width > 0 ? boxSize.width : Math.round(winWidth * 0.86);
       const availH = boxSize.height > 0 ? boxSize.height : Math.round(winHeight * 0.86);

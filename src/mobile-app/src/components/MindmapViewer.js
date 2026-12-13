@@ -103,7 +103,7 @@ export default function MindmapViewer({ mindmap, defaultTitle = 'Sơ đồ tư d
                     </Text>
                   </View>
                   <Text style={[styles.branchTitle, { color: theme.text }]}>
-                    {branch.title}
+                    {typeof branch === 'string' ? branch : (branch?.title || branch?.label || '')}
                   </Text>
                   <View style={styles.collapseToggle}>
                     <Icon
@@ -123,7 +123,9 @@ export default function MindmapViewer({ mindmap, defaultTitle = 'Sơ đồ tư d
                     {subChildren.map((sub, sIdx) => (
                       <View key={sIdx} style={styles.subNodeCard}>
                         <View style={[styles.subNodeDot, { backgroundColor: theme.border }]} />
-                        <Text style={styles.subNodeText}>{sub.title}</Text>
+                        <Text style={styles.subNodeText}>
+                          {typeof sub === 'string' ? sub : (sub?.title || sub?.label || sub?.text || '')}
+                        </Text>
                       </View>
                     ))}
                   </View>
