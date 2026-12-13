@@ -88,16 +88,24 @@ function hideNotice() {
 
 function showLogin(message) {
   stopAutoRefresh();
-  byId("dashboard-view").hidden = true;
-  byId("login-view").hidden = false;
+  const dashboardView = byId("dashboard-view");
+  const loginView = byId("login-view");
+  dashboardView.hidden = true;
+  dashboardView.style.display = "none";
+  loginView.hidden = false;
+  loginView.style.display = "";
   byId("login-error").textContent = message || "";
   const userEl = byId("username-input");
   if (userEl) userEl.focus();
 }
 
 function showDashboard() {
-  byId("login-view").hidden = true;
-  byId("dashboard-view").hidden = false;
+  const loginView = byId("login-view");
+  const dashboardView = byId("dashboard-view");
+  loginView.hidden = true;
+  loginView.style.display = "none";
+  dashboardView.hidden = false;
+  dashboardView.style.display = "";
 }
 
 async function apiRequest(path, options) {
